@@ -1,32 +1,40 @@
 *** *BEFORE* BUILDING, TESTING AND INSTALLING this you will need to:
 
-    Build, test and install Perl 5 (Preferrably 5.006_00 or later)
+    Build, test and install Perl 5.8 or later.
     It is very important to TEST it and INSTALL it!
 
-    Build, test and install the DBI module (at least DBI 1.21).
+    Build, test and install the DBI module (at least DBI 1.41).
     It is very important to TEST it and INSTALL it!
 
     Remember to *read* the DBI README file and this one CAREFULLY!
 
-    Ensure the following DB2 product is installed.
+    On Linux x64 and Windows x64, make downloads and verifies clidriver
+    v12.1.4 if no existing client is configured. A C compiler and curl
+    are required. Other platforms require an existing DB2 client.
 
-        DB2 Application Development Client v7.2 or later
-            Included with the DB2 Personal Developer's Edition and the
-            DB2 Universal Developer's Edition
+    To select a version:
+        perl Makefile.PL --clidriver=v11.5.9
+    or set IBM_DB_CLIDRIVER_VERSION. Versions without a built-in SHA-256
+    pin require IBM_DB_DOWNLOAD_SHA256.
 
-    The Application Development Client can be downloaded here:
+    For offline builds, IBM_DB_INSTALLER_URL is a local .tar.gz path:
+        export IBM_DB_INSTALLER_URL=/path/to/clidriver.tar.gz
+        perl Makefile.PL --no-download
+    --installer-url is the equivalent command-line option.
 
-    http://www.ibm.com/software/data/db2/udb/support/
-	GIT REPO: https://github.com/ibmdb/perl_DBD-DB2
+    To use an extracted driver directory, set IBM_DB_HOME or pass
+    --db-home=/path/to/clidriver. --no-download or
+    IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1 disables downloads and requires
+    an explicit directory or local archive.
+
+    See README.md for precedence, integrity, platform and runtime details.
+    GIT REPO: https://github.com/ibmdb/perl_DBD-DB2
 
 
 
 *** BUILDING:
 
     On UNIX:
-	export DB2_HOME=<path to CLI DRIVER installation>/clidriver
-	export PERL5LIB=~/lib/perl5/lib/perl5/site_perl:$HOME/DBD-DB2-1.88/tests:$HOME/DBD-DB2-1.88/Constants
-	
     perl Makefile.PL            # use a perl that's in your PATH
     make
     make test
