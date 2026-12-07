@@ -36,6 +36,22 @@ cpanm install DBI
 
 ## Installation
 
+### CLI driver configuration (in progress)
+
+The current configuration work accepts `--clidriver=v11.5.9` (or
+`IBM_DB_CLIDRIVER_VERSION`) and `--db-home=/path/to/clidriver` (or
+`IBM_DB_HOME`). CLI options override environment variables. An explicitly
+selected CLI source overrides environment sources; `IBM_DB_HOME` takes
+precedence over `IBM_DB_INSTALLER_URL` when both environment variables are set.
+The default version is `v12.1.4`, matching the Go driver's default.
+
+`--no-download` or `IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` requires an explicit
+`--db-home`, `IBM_DB_HOME`, `--installer-url`, or `IBM_DB_INSTALLER_URL`.
+The installer URL options are reserved for a local `.tar.gz` path, but tarball
+extraction and automatic downloading are not implemented yet. Until then,
+extract the driver separately and use `--db-home` or `IBM_DB_HOME`. Version
+selection currently records the requested version; it does not install it.
+
 ### Windows - Using Pre-Compiled Binaries (Recommended for Beginners)
 
 > Pre-compiled DBD::DB2 DLLs are provided in the `Windows_Binary` folder to avoid compilation issues with the CLI Driver.

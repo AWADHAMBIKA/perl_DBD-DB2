@@ -5,6 +5,7 @@ LICENSE
 HISTORY
 Changes
 Makefile.PL
+inc/DBD/DB2/ClidriverConfig.pm
 META.yml
 DB2.pm
 DB2.pod
@@ -15,6 +16,7 @@ dbdimp.c
 test.pl
 lib/Bundle/DBD/DB2.pm
 t/base.t
+t/clidriver_config.t
 t/main.t
 Constants/Constants.pm
 Constants/Constants.xs

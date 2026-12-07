@@ -8,6 +8,9 @@
 use ExtUtils::MakeMaker qw(&WriteMakefile $Verbose );
 use Getopt::Std;
 use Config;
+use FindBin;
+use lib "$FindBin::Bin/inc";
+use DBD::DB2::ClidriverConfig qw(resolve_clidriver_config);
 #require 'flush.pl';
 
 use DBI::DBD;        # The DBI must be installed before we can build a DBD
@@ -37,8 +40,28 @@ my $os = $^O;
 
 # --- Where is DB2 installed...
 
+my $clidriver = resolve_clidriver_config(\@ARGV, \%ENV);
+print "Clidriver version: $clidriver->{version}\n";
+if (defined $clidriver->{source}) {
+  print "Clidriver source: $clidriver->{source} ($clidriver->{path})\n";
+}
+if (defined $clidriver->{source} && $clidriver->{source} eq 'installer-url') {
+  die "Local clidriver tarball installation is not implemented yet; "
+      . "extract it and set IBM_DB_HOME or pass --db-home.\n";
+}
+
 my $envvar = 'DB2_HOME';
-my $DB2 = $ENV{$envvar};
+my $DB2;
+if (defined $clidriver->{source} && $clidriver->{source} eq 'db-home') {
+  $envvar = 'IBM_DB_HOME/--db-home';
+  $DB2 = $clidriver->{path};
+  die "$envvar ($DB2) must contain include/sqlcli.h and a lib, lib64, or lib32 directory.\n"
+      unless -f "$DB2/include/sqlcli.h"
+          && (-d "$DB2/lib" || -d "$DB2/lib64" || -d "$DB2/lib32");
+}
+else {
+  $DB2 = $ENV{$envvar};
+}
 if( not $DB2 )
 {
   $envvar = 'DB2PATH';
@@ -89,7 +112,7 @@ $opts{dynamic_lib} = { OTHERLDFLAGS => '$(COMPOBJS) '};
 # libraries required to build DBD::DB2 driver
 if( $os eq 'MSWin32' || $os eq 'MSWin64' || $os eq 'os2' )
 {
-  my $DB2LIB = $ENV{'DB2LIB'};
+  my $DB2LIB = defined $clidriver->{source} ? undef : $ENV{'DB2LIB'};
   if( not $DB2LIB )
   {
     if (-e "$DB2/lib64")
@@ -124,7 +147,7 @@ if( $os eq 'MSWin32' || $os eq 'MSWin64' || $os eq 'os2' )
 }
 else
 {
-  my $DB2LIB = $ENV{'DB2LIB'};
+  my $DB2LIB = defined $clidriver->{source} ? undef : $ENV{'DB2LIB'};
   if( not $DB2LIB )
   {
     if (-e "$DB2/lib64")
@@ -173,7 +196,10 @@ print "Includes: $opts{INC}\n";
 print "Libraries: @{$opts{LIBS}}\n";
 print "\n";
 
-WriteMakefile(%opts);
+{
+  local $ENV{'DB2_HOME'} = $DB2;
+  WriteMakefile(%opts);
+}
 
 exit 0;
 
