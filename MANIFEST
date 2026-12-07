@@ -6,6 +6,7 @@ HISTORY
 Changes
 Makefile.PL
 inc/DBD/DB2/ClidriverConfig.pm
+inc/DBD/DB2/ClidriverArchive.pm
 META.yml
 DB2.pm
 DB2.pod
@@ -17,6 +18,7 @@ test.pl
 lib/Bundle/DBD/DB2.pm
 t/base.t
 t/clidriver_config.t
+t/clidriver_archive.t
 t/main.t
 Constants/Constants.pm
 Constants/Constants.xs
