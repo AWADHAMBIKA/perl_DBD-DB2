@@ -30,60 +30,73 @@ perl -v
 cpanm install DBI
 ```
 
-> A C compiler and make are required to build the Perl XS extension. Automatic
-> driver downloads also require `curl` with HTTPS support. CPAN installs the
-> declared Perl archive and checksum dependencies.
+> A C compiler and `make` are required to build the XS extension. Automatic
+> driver downloads use `curl` (or `HTTP::Tiny` with HTTPS support if `curl` is
+> missing). `Archive::Tar`, `Digest::SHA` and `IO::Uncompress::*` are core
+> modules from Perl 5.10; install them from CPAN on older Perls.
 
 ## Installation
 
-### CLI driver configuration
+### CLI driver (clidriver) installation
 
-On Linux x64 and Windows x64, if no existing client is found, `make` downloads
-the IBM CLI driver, verifies its SHA-256, and installs it under the module's
-`auto/DBD/DB2/clidriver` directory. No download happens during configuration.
-The default is `v12.1.4`; `v11.5.9` and `v12.1.2` are also pinned:
+On **Linux x64** and **Windows x64**, a plain build needs no DB2 client:
 
 ```bash
-perl Makefile.PL --clidriver=v11.5.9
-make
+perl Makefile.PL
+make              # downloads and verifies the IBM CLI driver, then compiles
 make test
-make install
+make install      # the driver is installed with the module
 ```
 
-`IBM_DB_CLIDRIVER_VERSION` is the environment equivalent. An explicit version
-uses the managed driver instead of a legacy client found via `DB2_HOME`,
-`DB2PATH`, or `PATH`. Other versions require a trusted checksum supplied in
-`IBM_DB_DOWNLOAD_SHA256`. Default-version checksums match the Go driver; the
-example-version checksums were calculated from IBM's HTTPS archives and are not
-independently published checksum files.
-Managed builds do not support shell metacharacters in the build path or
-whitespace in a custom `INST_ARCHLIB`. After changing the managed source or
-version, run `make clean` and configure again.
+`make` installs the driver under `$(INST_ARCHLIB)/auto/DBD/DB2/clidriver`
+(`blib/arch/...` in the build tree) and writes `.dbd-db2-clidriver` there with
+the version and source. Nothing is downloaded while configuring. A DB2 client
+already found through `DB2_HOME`, `DB2PATH` or `PATH` is still used when you do
+not select a version or source. Other platforms need an existing driver
+(`IBM_DB_HOME`, or the legacy settings). Windows support is new and
+experimental; native Windows builds are exercised by CI only.
 
-For offline installation, supply a **local archive path**, not a URL:
+| Goal | Command line | Environment |
+|------|--------------|-------------|
+| Pin a version (default `v12.1.4`) | `--clidriver=v11.5.9` | `IBM_DB_CLIDRIVER_VERSION` |
+| Use an extracted driver directory | `--db-home=/path/to/clidriver` | `IBM_DB_HOME` |
+| Use a local archive (`.tar.gz`, `.zip`) | `--installer-url=/path/to/clidriver.tar.gz` | `IBM_DB_INSTALLER_URL` |
+| Forbid downloads | `--no-download` | `IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` |
+| Verify a custom archive/version | | `IBM_DB_DOWNLOAD_SHA256=<64 hex digits>` |
+| Reuse downloads between builds | | `IBM_DB_CACHE_DIR=/path/to/cache` |
+
+Examples:
 
 ```bash
-export IBM_DB_INSTALLER_URL=/path/to/clidriver.tar.gz
+perl Makefile.PL --clidriver=v11.5.9                 # pinned download
+export IBM_DB_INSTALLER_URL=/path/to/clidriver.tar.gz   # offline: a file path, not a URL
 perl Makefile.PL --no-download
-make
+export IBM_DB_HOME=/opt/clidriver                    # extracted directory (include/ and lib/)
+perl Makefile.PL
 ```
 
-`--installer-url=/path/to/clidriver.tar.gz` is the command-line equivalent.
-Local `.zip` archives are also accepted, including IBM's Windows packages.
-Optionally set `IBM_DB_DOWNLOAD_SHA256` to verify a local archive. Its metadata
-records the requested version; it does not prove the archive's version.
+Rules:
 
-To use an already extracted clidriver or dsdriver, set `IBM_DB_HOME` to its
-directory (containing `include` and `lib`/`lib64`), or pass
-`--db-home=/path/to/clidriver`. This skips downloading and links against that
-directory. A configured but invalid home fails rather than falling back.
+- **Precedence:** command line beats environment. `--db-home` and `--installer-url`
+  cannot be combined. If both environment sources are set, `IBM_DB_HOME` wins.
+  Empty environment variables are ignored.
+- **Offline:** `--no-download` / `IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` fails unless a
+  home or archive is given. An invalid home or archive is an error; it never
+  falls back to a download or another client.
+- **Versions:** `v11.5.9`, `v12.1.2` and `v12.1.4` have built-in SHA-256 pins; other
+  versions need `IBM_DB_DOWNLOAD_SHA256`. A bare `11.5.9` is accepted. Local sources
+  have version `unknown` unless you pass `--clidriver`.
+- **Changing options:** run `perl Makefile.PL` again; a managed driver installed
+  by an earlier configuration is replaced. Directories not created by this
+  installer are never overwritten.
+- **Build path:** managed builds reject shell metacharacters in the build path
+  and whitespace in `INST_ARCHLIB` (pass it to `perl Makefile.PL`, not to `make`).
 
-CLI values override environment values; explicit CLI sources override
-environment sources. Conflicting CLI sources are rejected. When both
-environment sources are set, `IBM_DB_HOME` wins. `--no-download` or
-`IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` requires one of those explicit offline sources.
-On other platforms, provide an existing driver via `IBM_DB_HOME` or the legacy
-`DB2_HOME`/`DB2PATH` settings.
+Integrity: downloads use HTTPS only and must match the pinned SHA-256 before
+extraction; a mismatch fails the build. IBM does not publish checksum files, so
+the default (`v12.1.4`) pins match go_ibm_db and the other pins were computed from
+IBM's HTTPS archives. Archives are extracted safely (no path traversal, no unsafe
+links).
 
 ### Windows - Using Pre-Compiled Binaries (Recommended for Beginners)
 
@@ -114,7 +127,8 @@ On other platforms, provide an existing driver via `IBM_DB_HOME` or the legacy
 
 ### Windows - Building from Source
 
-> **Prerequisites:** MSVC or MinGW C++ Compiler must be installed
+> **Prerequisites:** MSVC or MinGW C++ Compiler must be installed. On Windows x64
+> `nmake` downloads the CLI driver automatically (see [clidriver installation](#cli-driver-clidriver-installation)).
 
 1. Navigate to the repository directory:
    ```cmd
@@ -197,9 +211,10 @@ make install
    $PROTOCOL="TCPIP";
    ```
 
-2. **Run test suite:**
+2. **Run test suite** (the legacy scripts load `connection.pl` from the current directory):
    ```bash
-   perl run-tests.pl
+   cd tests
+   PERL5LIB=../blib/lib:../blib/arch:. perl run-tests.pl
    ```
 
 ### Quick Manual Test:
@@ -237,7 +252,9 @@ perl test_db2.pl
 | Issue | Solution |
 |-------|----------|
 | "Can't find module DBD::DB2" | Ensure DBI is installed first: `cpanm install DBI` |
-| "DB2_HOME not set" | Set environment variable pointing to DB2 CLI driver installation |
+| "Downloads are disabled" | Set `IBM_DB_HOME` or `IBM_DB_INSTALLER_URL` (or drop `--no-download`) |
+| "SHA-256 mismatch" | Re-download the archive; for a custom version set the trusted `IBM_DB_DOWNLOAD_SHA256` |
+| "Managed clidriver installation is supported only on Linux x64 and Windows x64" | Set `IBM_DB_HOME` to an existing driver |
 | Compilation errors with sqlext.h | Use pre-compiled Windows binaries instead of building from source |
 | Permission denied during install | Run with `sudo` or use `PREFIX=~/lib/perl5` for user-level installation |
 | Test connection fails | Verify credentials in `tests/connection.pl` and ensure DB2 server is running |

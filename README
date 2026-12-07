@@ -8,26 +8,17 @@
 
     Remember to *read* the DBI README file and this one CAREFULLY!
 
-    On Linux x64 and Windows x64, make downloads and verifies clidriver
-    v12.1.4 if no existing client is configured. A C compiler and curl
-    are required. Other platforms require an existing DB2 client.
+    On Linux x64 and Windows x64, "make" downloads and verifies the IBM CLI
+    driver (default v12.1.4) when no client is selected; a C compiler and
+    curl are required. Other platforms need an existing DB2 client.
 
-    To select a version:
-        perl Makefile.PL --clidriver=v11.5.9
-    or set IBM_DB_CLIDRIVER_VERSION. Versions without a built-in SHA-256
-    pin require IBM_DB_DOWNLOAD_SHA256.
+    Options (command line, or the matching environment variable):
+        --clidriver=v11.5.9     IBM_DB_CLIDRIVER_VERSION   pin a version
+        --db-home=DIR           IBM_DB_HOME                extracted driver directory
+        --installer-url=FILE    IBM_DB_INSTALLER_URL       local .tar.gz/.zip path (not a URL)
+        --no-download           IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1   forbid downloads
 
-    For offline builds, IBM_DB_INSTALLER_URL is a local .tar.gz path:
-        export IBM_DB_INSTALLER_URL=/path/to/clidriver.tar.gz
-        perl Makefile.PL --no-download
-    --installer-url is the equivalent command-line option.
-
-    To use an extracted driver directory, set IBM_DB_HOME or pass
-    --db-home=/path/to/clidriver. --no-download or
-    IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1 disables downloads and requires
-    an explicit directory or local archive.
-
-    See README.md for precedence, integrity, platform and runtime details.
+    See README.md for precedence, checksums, caching and examples.
     GIT REPO: https://github.com/ibmdb/perl_DBD-DB2
 
 

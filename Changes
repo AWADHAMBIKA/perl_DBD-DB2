@@ -5,8 +5,10 @@ DBD::DB2::Changes - List of changes
 =cut
 =head2 Unreleased
 
-  Add managed CLI driver installation with pinned downloads and offline sources.
-  Support explicit driver homes and version selection during configuration.
+  Install the IBM CLI driver during make on Linux x64 and Windows x64, with
+  SHA-256 verified HTTPS downloads and an optional download cache.
+  Add --clidriver, --db-home, --installer-url and --no-download (and matching
+  IBM_DB_* environment variables) to choose the driver version and source.
 
 =head2 Changes in DBD::DB2 1.93, Oct 5, 2026
 
