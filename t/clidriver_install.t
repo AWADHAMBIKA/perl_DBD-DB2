@@ -46,10 +46,11 @@ $contents = do { local $/; <$metadata> };
 close $metadata;
 like($contents, qr/^version=v12\.1\.2$/m, 'replacement records the new version');
 
-unlink "$dest/lib/libdb2.so" or die $!;
+my $required = $^O eq 'MSWin32' ? 'db2cli64.lib' : 'libdb2.so';
+unlink "$dest/lib/$required" or die $!;
 ok(eval { install_clidriver($config, $dest, $^O); 1 }, 'incomplete managed driver is reinstalled')
     or diag $@;
-ok(-f "$dest/lib/libdb2.so", 'reinstall restores the missing library');
+ok(-f "$dest/lib/$required", 'reinstall restores the missing library');
 
 my $unknown = "$tmp/unmanaged";
 mkdir $unknown or die $!;
@@ -226,6 +227,23 @@ SKIP: {
     close $missing;
     isnt($?, 0, 'missing local archive fails during configuration');
     chdir $cwd or die $!;
+}
+
+SKIP: {
+    skip 'fixture uses a Unix executable', 2 if $^O ne 'linux';
+    mkpath(["$tmp/elf/lib", "$tmp/ldd-bin"]);
+    open my $library, '>', "$tmp/elf/lib/libdb2.so" or die $!;
+    print {$library} "\x7fELFfake";
+    close $library or die $!;
+    open my $ldd, '>', "$tmp/ldd-bin/ldd" or die $!;
+    print {$ldd} "print \"\\tlibxml2.so.2 => not found\\n\\tlibc.so.6 => /lib/libc.so.6\\n\";\n";
+    close $ldd or die $!;
+    local @DBD::DB2::ClidriverInstall::ldd_command = ($^X, "$tmp/ldd-bin/ldd");
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    DBD::DB2::ClidriverInstall::_warn_missing_libraries("$tmp/elf", 'linux');
+    is(scalar @warnings, 1, 'missing system libraries are reported once');
+    like($warnings[0], qr/libxml2\.so\.2/, 'the missing library is named');
 }
 
 done_testing();

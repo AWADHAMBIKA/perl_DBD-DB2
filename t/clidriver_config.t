@@ -4,6 +4,7 @@ use Test::More;
 use FindBin;
 use File::Copy qw(copy);
 use File::Path qw(mkpath);
+use File::Spec;
 use File::Temp qw(tempdir);
 use Cwd qw(getcwd);
 use lib "$FindBin::Bin/../inc";
@@ -121,11 +122,11 @@ for my $case (
     is($plan->{source}, 'download', 'default plan downloads');
     is($plan->{version}, 'v11.5.9', 'plan keeps the requested version');
     like($plan->{url1}, qr{/v11\.5\.9/linuxx64_odbc_cli\.tar\.gz\z}, 'plan has the versioned URL');
-    is($plan->{cache}, "$tmp/cache", 'plan records the cache directory');
+    is($plan->{cache}, File::Spec->catdir($tmp, 'cache'), 'plan records the cache directory');
     $plan = build_install_plan(
         { version => 'unknown', source => 'installer-url', path => $archive },
         { IBM_DB_DOWNLOAD_SHA256 => 'B' x 64 }, 'linux', 'x86_64-linux', 8);
-    is($plan->{path}, $archive, 'local archive plan keeps the archive path');
+    is($plan->{path}, File::Spec->rel2abs($archive), 'local archive plan keeps the archive path');
     is($plan->{sha256}, 'b' x 64, 'local archive plan accepts a checksum');
     ok(!exists $plan->{url1} && !exists $plan->{cache}, 'local archive plan never downloads');
     is(checksum_override({}), undef, 'checksum override is optional');
@@ -143,11 +144,11 @@ for my $case (
         eval { build_install_plan($config, $environment, $os, $arch, 8) };
         like($@, $error, 'invalid install plan fails with an actionable message');
     }
-    like(managed_destination(['PREFIX=/x'], 'linux'), qr{/blib/arch/auto/DBD/DB2/clidriver\z},
+    like(managed_destination(['PREFIX=/x'], $^O), qr{/blib/arch/auto/DBD/DB2/clidriver\z},
         'managed driver defaults to blib');
-    like(managed_destination(['INST_ARCHLIB=/opt/arch'], 'linux'),
-        qr{\A/opt/arch/auto/DBD/DB2/clidriver\z}, 'INST_ARCHLIB is honored');
-    eval { managed_destination(['INST_ARCHLIB=/opt/with space'], 'linux') };
+    like(managed_destination(["INST_ARCHLIB=$tmp/arch"], $^O),
+        qr{/arch/auto/DBD/DB2/clidriver\z}, 'INST_ARCHLIB is honored');
+    eval { managed_destination(["INST_ARCHLIB=$tmp/with space"], $^O) };
     like($@, qr/whitespace/, 'whitespace in INST_ARCHLIB is rejected');
     eval { validate_db_home("$tmp/missing", 'linux') };
     like($@, qr/must contain include\/sqlcli\.h/, 'invalid home is rejected');

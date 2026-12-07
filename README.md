@@ -65,6 +65,11 @@ experimental; native Windows builds are exercised by CI only.
 | Verify a custom archive/version | | `IBM_DB_DOWNLOAD_SHA256=<64 hex digits>` |
 | Reuse downloads between builds | | `IBM_DB_CACHE_DIR=/path/to/cache` |
 
+On Linux the IBM driver also needs the system libraries `libxml2.so.2` and
+`libpam.so.0`. Some newer distributions (for example Ubuntu 26.04) ship only a
+newer libxml2; install a compatibility package. The installer warns if a
+library is missing.
+
 Examples:
 
 ```bash
@@ -253,6 +258,7 @@ perl test_db2.pl
 |-------|----------|
 | "Can't find module DBD::DB2" | Ensure DBI is installed first: `cpanm install DBI` |
 | "Downloads are disabled" | Set `IBM_DB_HOME` or `IBM_DB_INSTALLER_URL` (or drop `--no-download`) |
+| `libxml2.so.2: cannot open shared object file` | Install `libxml2` (or a compatibility package providing `libxml2.so.2`) |
 | "SHA-256 mismatch" | Re-download the archive; for a custom version set the trusted `IBM_DB_DOWNLOAD_SHA256` |
 | "Managed clidriver installation is supported only on Linux x64 and Windows x64" | Set `IBM_DB_HOME` to an existing driver |
 | Compilation errors with sqlext.h | Use pre-compiled Windows binaries instead of building from source |

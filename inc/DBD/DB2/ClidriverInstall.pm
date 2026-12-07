@@ -11,6 +11,7 @@ use DBD::DB2::ClidriverArchive qw(extract_clidriver verify_sha256);
 
 our @EXPORT_OK = qw(write_config check_existing install_clidriver);
 our @curl_command = ('curl');
+our @ldd_command  = ('ldd');
 our $http_client = 'HTTP::Tiny';    # used only when curl cannot be run
 
 sub write_config {
@@ -77,21 +78,36 @@ sub _store_in_cache {
     unlink $temporary if -e $temporary;
 }
 
+# On Windows a missing program is reported by cmd.exe rather than by system(),
+# so look for curl explicitly.
+sub _command_exists {
+    my ($command) = @_;
+    my @extensions = $^O eq 'MSWin32' ? ('', '.exe', '.cmd', '.bat', '.com') : ('');
+    my ($volume, $dirs, $file) = File::Spec->splitpath($command);
+    my @candidates = length("$volume$dirs") ? ($command)
+        : map { File::Spec->catfile($_, $file) } File::Spec->path;
+    for my $candidate (@candidates) {
+        for my $extension (@extensions) {
+            return 1 if -f "$candidate$extension" && -x "$candidate$extension";
+        }
+    }
+    return 0;
+}
+
 # Returns 0 on success; any other value is a failure description.
 sub _fetch {
     my ($url, $archive) = @_;
-    my $status;
-    {
-        no warnings 'exec';    # a missing curl is handled below
+    my $status = -1;
+    if (_command_exists($curl_command[0])) {
+        no warnings 'exec';
         $status = system(@curl_command, '--fail', '--location', '--silent', '--show-error',
             '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '30',
             '--max-time', '1800', '--output', $archive, $url);
     }
     return $status unless $status == -1;
 
-    my $curl_error = "$!";
     (my $module = "$http_client.pm") =~ s{::}{/}g;
-    die "Cannot run curl ($curl_error) and $http_client has no HTTPS support; "
+    die "curl was not found and $http_client has no HTTPS support; "
         . "install curl or use IBM_DB_INSTALLER_URL.\n"
         unless eval { require $module; $http_client->can_ssl };
     print "curl is unavailable; downloading with $http_client\n";
@@ -198,6 +214,27 @@ sub install_clidriver {
     }
     rename $home, $dest or die "Cannot install clidriver in $dest: $!\n";
     print "Installed clidriver in $dest.\n";
+    _warn_missing_libraries($dest, $os);
+}
+
+# The IBM driver needs system libraries (such as libxml2.so.2) that some
+# newer distributions no longer provide; say so now rather than at load time.
+sub _warn_missing_libraries {
+    my ($home, $os) = @_;
+    return unless $os eq 'linux';
+    my $library = File::Spec->catfile($home, 'lib', 'libdb2.so');
+    open my $fh, '<', $library or return;
+    binmode $fh;
+    read($fh, my $magic, 4);
+    close $fh;
+    return unless defined $magic && $magic eq "\x7fELF";
+    open my $ldd, '-|', @ldd_command, $library or return;
+    my @missing = map { /\A\s*(\S+) => not found/ ? $1 : () } <$ldd>;
+    close $ldd;
+    return unless @missing;
+    warn "Warning: the clidriver needs system libraries that are not installed: "
+        . join(', ', @missing) . ".\nInstall them (for example the libxml2 and "
+        . "libpam packages) before loading DBD::DB2.\n";
 }
 
 1;
