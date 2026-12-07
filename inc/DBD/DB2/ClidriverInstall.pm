@@ -3,12 +3,15 @@ package DBD::DB2::ClidriverInstall;
 use strict;
 use warnings;
 use Exporter 'import';
+use File::Copy qw(copy);
+use File::Path qw(mkpath rmtree);
 use File::Spec;
 use File::Temp qw(tempdir);
 use DBD::DB2::ClidriverArchive qw(extract_clidriver verify_sha256);
 
 our @EXPORT_OK = qw(write_config check_existing install_clidriver);
 our @curl_command = ('curl');
+our $http_client = 'HTTP::Tiny';    # used only when curl cannot be run
 
 sub write_config {
     my ($path, $config) = @_;
@@ -54,50 +57,102 @@ sub _validate_home {
     }
 }
 
+sub _cache_file {
+    my ($config) = @_;
+    return undef unless defined $config->{cache} && length $config->{cache};
+    return File::Spec->catfile($config->{cache}, "$config->{sha256}-$config->{archive}");
+}
+
+sub _store_in_cache {
+    my ($cached, $archive) = @_;
+    my $temporary = "$cached.$$.tmp";
+    my ($volume, $dirs) = File::Spec->splitpath($cached);
+    my $stored = eval {
+        mkpath(File::Spec->catpath($volume, $dirs, ''));
+        copy($archive, $temporary) or die "$!\n";
+        rename $temporary, $cached or die "$!\n";
+        1;
+    };
+    warn "Cannot cache clidriver archive in $cached: $@" unless $stored;
+    unlink $temporary if -e $temporary;
+}
+
+# Returns 0 on success; any other value is a failure description.
+sub _fetch {
+    my ($url, $archive) = @_;
+    my $status;
+    {
+        no warnings 'exec';    # a missing curl is handled below
+        $status = system(@curl_command, '--fail', '--location', '--silent', '--show-error',
+            '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '30',
+            '--max-time', '1800', '--output', $archive, $url);
+    }
+    return $status unless $status == -1;
+
+    my $curl_error = "$!";
+    (my $module = "$http_client.pm") =~ s{::}{/}g;
+    die "Cannot run curl ($curl_error) and $http_client has no HTTPS support; "
+        . "install curl or use IBM_DB_INSTALLER_URL.\n"
+        unless eval { require $module; $http_client->can_ssl };
+    print "curl is unavailable; downloading with $http_client\n";
+    my $response = $http_client->new(verify_SSL => 1, timeout => 1800)->mirror($url, $archive);
+    return "HTTP $response->{status}" unless $response->{success};
+    return 'redirected to a non-HTTPS URL'
+        unless ($response->{url} || $url) =~ m{\Ahttps://}i;
+    return 0;
+}
+
 sub _download {
     my ($config, $archive) = @_;
+    my $cached = _cache_file($config);
+    if (defined $cached && -f $cached) {
+        if (eval { verify_sha256($cached, $config->{sha256}); 1 }) {
+            copy($cached, $archive) or die "Cannot copy cached archive $cached: $!\n";
+            print "Using cached clidriver archive $cached\n";
+            return;
+        }
+        warn "Ignoring cached clidriver archive $cached: checksum does not match.\n";
+    }
     for my $key (qw(url1 url2)) {
         my $url = $config->{$key};
         next unless defined $url && length $url;
         die "Download URL must use HTTPS.\n" unless $url =~ m{\Ahttps://}i;
         print "Downloading clidriver from $url\n";
-        my $status = system(@curl_command, '--fail', '--location', '--silent', '--show-error',
-            '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '30',
-            '--max-time', '1800', '--output', $archive, $url);
-        if ($status == -1) {
-            die "Cannot run curl: $!; install curl or use IBM_DB_INSTALLER_URL.\n";
-        }
-        if ($status == 0) {
+        my $status = _fetch($url, $archive);
+        if ($status eq '0') {
             verify_sha256($archive, $config->{sha256});
+            _store_in_cache($cached, $archive) if defined $cached;
             return;
         }
-        warn "Download failed from $url (status $status).\n";
+        warn "Download failed from $url ($status).\n";
         unlink $archive if -e $archive;
     }
     die "Could not download clidriver; use IBM_DB_INSTALLER_URL for an offline archive.\n";
 }
 
+# Returns true when a matching driver is already installed. A managed
+# directory that is stale or incomplete is removed so it can be replaced.
 sub check_existing {
     my ($config, $dest, $os) = @_;
     die "Install destination is a symbolic link: $dest.\n" if -l $dest;
-    if (-e $dest) {
-        die "Install destination is not a directory: $dest.\n" unless -d $dest;
-        opendir my $dh, $dest or die "Cannot inspect $dest: $!\n";
-        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
-        closedir $dh or die "Cannot close $dest: $!\n";
-        if (@entries) {
-            my $metadata = File::Spec->catfile($dest, '.dbd-db2-clidriver');
-            die "Refusing to replace nonempty driver directory $dest; use a clean build directory.\n"
-                unless -f $metadata && !-l $metadata;
-            my $previous = _read_config($metadata);
-            for my $key (qw(source version path sha256)) {
-                die "Clidriver configuration changed; run make clean and configure again.\n"
-                    if ($previous->{$key} || '') ne ($config->{$key} || '');
-            }
-            _validate_home($dest, $os);
-            return 1;
-        }
+    return 0 unless -e $dest;
+    die "Install destination is not a directory: $dest.\n" unless -d $dest;
+    opendir my $dh, $dest or die "Cannot inspect $dest: $!\n";
+    my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+    closedir $dh or die "Cannot close $dest: $!\n";
+    return 0 unless @entries;
+
+    my $metadata = File::Spec->catfile($dest, '.dbd-db2-clidriver');
+    die "Refusing to replace nonempty driver directory $dest; use a clean build directory.\n"
+        unless -f $metadata && !-l $metadata;
+    my $previous = eval { _read_config($metadata) };
+    if ($previous
+        && !grep({ ($previous->{$_} || '') ne ($config->{$_} || '') } qw(source version path sha256))
+        && eval { _validate_home($dest, $os); 1 }) {
+        return 1;
     }
+    print "Replacing previously installed clidriver in $dest.\n";
+    rmtree($dest);
     return 0;
 }
 
@@ -108,7 +163,7 @@ sub install_clidriver {
         unless defined $config->{source}
             && ($config->{source} eq 'download' || $config->{source} eq 'installer-url');
     die "Invalid clidriver version in installer configuration.\n"
-        unless defined $config->{version} && $config->{version} =~ /\Av\d+\.\d+\.\d+\z/;
+        unless defined $config->{version} && $config->{version} =~ /\A(?:v\d+\.\d+\.\d+|unknown)\z/;
     print "Clidriver version: $config->{version}\n";
     print "Clidriver source: $config->{source}\n";
     print "Clidriver install directory: $dest\n";
@@ -135,7 +190,9 @@ sub install_clidriver {
     }
     my $home = extract_clidriver($archive, $work, $os);
     _validate_home($home, $os);
-    write_config(File::Spec->catfile($home, '.dbd-db2-clidriver'), $config);
+    my %metadata = %$config;
+    delete $metadata{cache};    # a local build setting, not part of the driver's identity
+    write_config(File::Spec->catfile($home, '.dbd-db2-clidriver'), \%metadata);
     if (-d $dest) {
         rmdir $dest or die "Cannot replace nonempty driver directory $dest: $!\n";
     }

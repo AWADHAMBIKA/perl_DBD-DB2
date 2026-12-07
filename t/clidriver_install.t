@@ -39,9 +39,17 @@ like($contents, qr/^source=installer-url$/m, 'metadata contains the source');
 ok(eval { install_clidriver($config, $dest, $^O); 1 }, 'repeat install reuses matching driver');
 
 write_config($config, { source => 'installer-url', version => 'v12.1.2', path => $archive });
-eval { install_clidriver($config, $dest, $^O) };
-like($@, qr/configuration changed/, 'changed configuration refuses to replace installed driver');
-ok(-f "$dest/include/sqlcli.h", 'existing driver remains intact after refusal');
+ok(eval { install_clidriver($config, $dest, $^O); 1 }, 'changed configuration replaces the managed driver')
+    or diag $@;
+open $metadata, '<', "$dest/.dbd-db2-clidriver" or die $!;
+$contents = do { local $/; <$metadata> };
+close $metadata;
+like($contents, qr/^version=v12\.1\.2$/m, 'replacement records the new version');
+
+unlink "$dest/lib/libdb2.so" or die $!;
+ok(eval { install_clidriver($config, $dest, $^O); 1 }, 'incomplete managed driver is reinstalled')
+    or diag $@;
+ok(-f "$dest/lib/libdb2.so", 'reinstall restores the missing library');
 
 my $unknown = "$tmp/unmanaged";
 mkdir $unknown or die $!;
@@ -60,7 +68,7 @@ like($@, qr/SHA-256 mismatch/, 'local checksum mismatch fails');
 ok(!-e "$tmp/mismatch", 'checksum mismatch leaves no installed driver');
 
 SKIP: {
-    skip 'fixture uses a Unix executable', 3 if $^O ne 'linux';
+    skip 'fixture uses a Unix executable', 9 if $^O ne 'linux';
     my $bin = "$tmp/bin";
     mkdir $bin or die $!;
     open my $curl, '>', "$bin/curl" or die $!;
@@ -95,6 +103,66 @@ FAKE_CURL
     write_config($config, \%download);
     install_clidriver($config, "$tmp/good-download", $^O);
     ok(-f "$tmp/good-download/include/sqlcli.h", 'verified download is installed');
+
+    $download{cache} = "$tmp/cache";
+    write_config($config, \%download);
+    install_clidriver($config, "$tmp/cached-download", $^O);
+    my $cached = "$tmp/cache/$download{sha256}-driver.tar.gz";
+    ok(-f $cached, 'verified download is stored in the cache');
+    local $ENV{CLIDRIVER_TEST_ARCHIVE} = "$tmp/missing";
+    my $log = '';
+    {
+        open my $stdout, '>&', \*STDOUT or die $!;
+        close STDOUT;
+        open STDOUT, '>', \$log or die $!;
+        install_clidriver($config, "$tmp/from-cache", $^O);
+        close STDOUT;
+        open STDOUT, '>&', $stdout or die $!;
+    }
+    ok(-f "$tmp/from-cache/include/sqlcli.h", 'cached archive is installed without downloading');
+    like($log, qr/Using cached clidriver archive/, 'cache use is logged');
+    open my $bad_cache, '>', $cached or die $!;
+    print {$bad_cache} 'corrupt';
+    close $bad_cache;
+    local $SIG{__WARN__} = sub { };
+    local $ENV{CLIDRIVER_TEST_ARCHIVE} = $archive;
+    install_clidriver($config, "$tmp/repaired-cache", $^O);
+    ok(-f "$tmp/repaired-cache/include/sqlcli.h", 'a corrupt cache entry is ignored and re-downloaded');
+}
+
+{
+    local @DBD::DB2::ClidriverInstall::curl_command = ("$tmp/no-such-curl");
+    local $DBD::DB2::ClidriverInstall::http_client = 'Fake::HttpClient';
+    local $INC{'Fake/HttpClient.pm'} = 1;
+    my $result;
+    {
+        package Fake::HttpClient;
+        sub can_ssl { 1 }
+        sub new { bless {}, shift }
+        sub mirror {
+            my ($self, $url, $file) = @_;
+            File::Copy::copy($main::archive_for_fake, $file) or die $!;
+            return { success => 1, status => 200, url => $main::fake_final_url || $url };
+        }
+    }
+    local $main::archive_for_fake = $archive;
+    open my $fh, '<', $archive or die $!;
+    binmode $fh;
+    my $sha = Digest::SHA->new(256);
+    $sha->addfile($fh);
+    close $fh;
+    my %download = (
+        source => 'download', version => 'v11.5.9', archive => 'driver.tar.gz',
+        url1 => 'https://example.invalid/driver.tar.gz', sha256 => $sha->hexdigest,
+    );
+    write_config($config, \%download);
+    ok(eval { install_clidriver($config, "$tmp/http-tiny", $^O); 1 }, 'HTTP::Tiny is used when curl is unavailable')
+        or diag $@;
+    ok(-f "$tmp/http-tiny/include/sqlcli.h", 'HTTP::Tiny download is verified and installed');
+    local $main::fake_final_url = 'http://example.invalid/downgraded';
+    eval { install_clidriver($config, "$tmp/http-downgrade", $^O) };
+    like($@, qr/Could not download/, 'a redirect to HTTP is rejected');
+    ok(!-e "$tmp/http-downgrade", 'rejected redirect is not installed');
 }
 
 SKIP: {
@@ -138,7 +206,9 @@ SKIP: {
         or die "Cannot run Makefile.PL: $!";
     my $changed_log = do { local $/; <$changed> };
     close $changed;
-    isnt($?, 0, 'changed managed source fails during configuration');
+    is($?, 0, 'changed managed source is reconfigured');
+    like($changed_log, qr/Replacing previously installed clidriver/,
+        'reconfiguration replaces the stale managed driver');
     open my $strict, '-|', $^X, 'Makefile.PL', '--no-download'
         or die "Cannot run Makefile.PL: $!";
     my $strict_log = do { local $/; <$strict> };

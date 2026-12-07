@@ -26,15 +26,17 @@
     $VERSION = '1.93';
     require_version DBI 1.41;
 
+    # A driver installed with the module must be on PATH before DB2.dll loads.
+    # DynaLoader uses the first @INC entry containing DB2.dll, so do the same.
     if ($^O eq 'MSWin32') {
         require File::Spec;
         for my $dir (@INC) {
             next if ref $dir;
-            my $bin = File::Spec->catdir($dir, 'auto', 'DBD', 'DB2', 'clidriver', 'bin');
-            if (-d $bin) {
-                $ENV{PATH} = $bin . ';' . ($ENV{PATH} || '');
-                last;
-            }
+            my $auto = File::Spec->catdir($dir, 'auto', 'DBD', 'DB2');
+            next unless -f File::Spec->catfile($auto, 'DB2.dll');
+            my $bin = File::Spec->catdir($auto, 'clidriver', 'bin');
+            $ENV{PATH} = $bin . ';' . ($ENV{PATH} || '') if -d $bin;
+            last;
         }
     }
 
