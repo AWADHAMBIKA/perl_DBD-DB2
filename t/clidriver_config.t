@@ -150,7 +150,7 @@ for my $case (
         qr{/arch/auto/DBD/DB2/clidriver\z}, 'INST_ARCHLIB is honored');
     eval { managed_destination(["INST_ARCHLIB=$tmp/with space"], $^O) };
     like($@, qr/whitespace/, 'whitespace in INST_ARCHLIB is rejected');
-    eval { validate_db_home("$tmp/missing", 'linux') };
+    eval { validate_db_home("$tmp/missing", $^O) };
     like($@, qr/must contain include\/sqlcli\.h/, 'invalid home is rejected');
 }
 
