@@ -99,7 +99,7 @@ FAKE_CURL
 
 SKIP: {
     skip 'fixture uses Unix make', 9 if $^O ne 'linux';
-    my $build = "$tmp/build";
+    my $build = "$tmp/build with space";
     mkpath(["$build/inc/DBD/DB2", "$build/Constants"]);
     for my $file (qw(Makefile.PL DB2.pm)) {
         copy("$FindBin::Bin/../$file", "$build/$file") or die $!;

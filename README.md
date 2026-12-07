@@ -56,9 +56,9 @@ uses the managed driver instead of a legacy client found via `DB2_HOME`,
 `IBM_DB_DOWNLOAD_SHA256`. Default-version checksums match the Go driver; the
 example-version checksums were calculated from IBM's HTTPS archives and are not
 independently published checksum files.
-Managed builds currently require a build directory without whitespace or shell
-metacharacters. After changing the managed source or version, run `make clean`
-and configure again.
+Managed builds do not support shell metacharacters in the build path or
+whitespace in a custom `INST_ARCHLIB`. After changing the managed source or
+version, run `make clean` and configure again.
 
 For offline installation, supply a **local archive path**, not a URL:
 

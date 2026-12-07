@@ -133,8 +133,8 @@ if (!$DB2) {
   }
   $DB2 = File::Spec->rel2abs(File::Spec->catdir($archlib, 'auto', 'DBD', 'DB2', 'clidriver'));
   $DB2 =~ s{\\}{/}g if $os eq 'MSWin32' || $os eq 'MSWin64';
-  die "Clidriver build path cannot contain whitespace or shell metacharacters; use a different build directory.\n"
-      if $DB2 =~ /[\s\$"`#\\]/;
+  die "Clidriver build path contains unsupported shell metacharacters or whitespace in INST_ARCHLIB.\n"
+      if $DB2 =~ /[\r\n\$"`#\\]/ || $archlib =~ /\s/;
   DBD::DB2::ClidriverInstall::check_existing(\%install, $DB2, $os);
   mkpath($DB2) unless -d $DB2;
   mkpath('blib') unless -d 'blib';
