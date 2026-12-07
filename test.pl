@@ -2,6 +2,8 @@
 
 # Base DBD Driver Test
 
+no warnings 'once';    # $DBI::dbi_debug is set only in BEGIN
+
 print "1..$tests\n";
 
 require DBI;

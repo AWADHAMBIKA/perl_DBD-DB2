@@ -54,7 +54,8 @@ the version and source. Nothing is downloaded while configuring. A DB2 client
 already found through `DB2_HOME`, `DB2PATH` or `PATH` is still used when you do
 not select a version or source. Other platforms need an existing driver
 (`IBM_DB_HOME`, or the legacy settings). Windows support is new and
-experimental; native Windows builds are exercised by CI only.
+experimental: CI runs the installer tests on Windows, but compiling against
+IBM's Windows headers needs MSVC (MinGW fails on their SAL annotations).
 
 | Goal | Command line | Environment |
 |------|--------------|-------------|
@@ -203,6 +204,13 @@ make install
 > Set `DB2_USER` and `DB2_PASSWD` as environment variables. Configuration can also be provided in `tests/connection.pl`.
 > The integration suite drops and recreates tables and may stop a local DB2
 > instance. Run it only against an isolated test instance.
+
+CI (`.github/workflows/ci.yml`, job `db2-integration`) runs the legacy suite
+against a disposable Db2 Community container. Run **Mirror the Db2 image** once
+(`db2-container.yml`) to cache the image on ghcr.io; otherwise CI pulls it from
+IBM's registry. The tests that need a local Db2 command line, a second host or
+extra operating system users (`perld061`, `perld062`, `perld084`,
+`perld_trusted_context`) are skipped there.
 
 ### With Connection Configuration:
 

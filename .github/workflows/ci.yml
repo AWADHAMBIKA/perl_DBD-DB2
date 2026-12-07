@@ -18,6 +18,12 @@ jobs:
         with:
           perl-version: '5.38'
       - run: cpanm --quiet --notest DBI
+      - name: Cache the CLI driver download
+        uses: actions/cache@v4
+        with:
+          path: .cache/clidriver
+          key: db2-clidriver-${{ runner.os }}-${{ hashFiles('inc/DBD/DB2/ClidriverConfig.pm') }}
+      - run: echo "IBM_DB_CACHE_DIR=$PWD/.cache/clidriver" >> "$GITHUB_ENV"
       - name: Installer tests
         run: prove -Iinc t/clidriver_config.t t/clidriver_archive.t t/clidriver_install.t
       - name: Build with the downloaded CLI driver
@@ -26,21 +32,136 @@ jobs:
           make
           make test
 
+  db2-integration:
+    # Runs the legacy integration suite against a disposable Db2 container.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libxml2 libpam0g
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.38'
+      - run: cpanm --quiet --notest DBI
+      - name: Cache the CLI driver download
+        uses: actions/cache@v4
+        with:
+          path: .cache/clidriver
+          key: db2-clidriver-${{ runner.os }}-${{ hashFiles('inc/DBD/DB2/ClidriverConfig.pm') }}
+      - run: echo "IBM_DB_CACHE_DIR=$PWD/.cache/clidriver" >> "$GITHUB_ENV"
+      - name: Build with the downloaded CLI driver
+        run: |
+          perl Makefile.PL
+          make
+
+      - name: Start Db2
+        run: |
+          set -eu
+          mirror=ghcr.io/${{ github.repository_owner }}/db2:latest
+          upstream=icr.io/db2_community/db2:latest
+
+          # The mirror (see db2-container.yml) is pinned and close to the runner;
+          # IBM's registry is slow and flaky, so retry it as the fallback.
+          if docker pull "$mirror"; then
+            image=$mirror
+          else
+            echo "::warning::$mirror is unavailable, falling back to $upstream."
+            image=$upstream
+            for attempt in 1 2 3; do
+              if docker pull "$upstream"; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "Unable to pull the Db2 image from $mirror or $upstream" >&2
+                exit 1
+              fi
+              sleep $((attempt * 30))
+            done
+          fi
+
+          password="Pw$(openssl rand -hex 12)"
+          echo "::add-mask::$password"
+          echo "DB2_USER=db2inst1" >> "$GITHUB_ENV"
+          echo "DB2_PASSWD=$password" >> "$GITHUB_ENV"
+
+          docker run --detach --privileged --name db2 \
+            --publish 50000:50000 \
+            --env LICENSE=accept \
+            --env DB2INSTANCE=db2inst1 \
+            --env DB2INST1_PASSWORD="$password" \
+            --env DBNAME=testdb \
+            --env BLU=false \
+            --env TO_CREATE_SAMPLEDB=false \
+            --env REPODB=false \
+            --env IS_OSXFS=false \
+            --env PERSISTENT_HOME=false \
+            "$image"
+
+          for attempt in $(seq 1 60); do
+            if docker exec db2 su - db2inst1 -c "db2 connect to testdb user db2inst1 using $password" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 10
+          done
+          docker logs db2
+          exit 1
+
+      - name: Run the integration suite
+        run: |
+          # The legacy tests connect through a data source named after $DATABASE.
+          mkdir "$RUNNER_TEMP/db2cfg"
+          cat > "$RUNNER_TEMP/db2cfg/db2dsdriver.cfg" <<'CFG'
+          <configuration>
+            <dsncollection>
+              <dsn alias="testdb" name="testdb" host="localhost" port="50000"/>
+            </dsncollection>
+            <databases>
+              <database name="testdb" host="localhost" port="50000"/>
+            </databases>
+          </configuration>
+          CFG
+          export DB2DSDRIVER_CFG_PATH="$RUNNER_TEMP/db2cfg"
+          export DB2CODEPAGE=954   # the graphic-data tests assume this code page
+          export PERL5LIB="$PWD/blib/lib:$PWD/blib/arch:$PWD/tests"
+
+          cd tests
+          sed -i 's/^\$DATABASE=.*/$DATABASE="testdb";/' connection.pl
+          mkdir -p res err
+
+          # Skipped: perld061/062 run the local db2 command line (db2stop, force
+          # application) and perld084 needs a second host; perld_trusted_context
+          # needs extra operating system users and a trusted context.
+          tests=$(ls perld0*.pl | sed 's/\.pl$//' | grep -vE '^perld0(00|61|62|84)')
+          {
+            printf 'y\n' | perl run-tests.pl $tests
+            perl perld_null_clob_test.pl
+            perl perld_test_sql_warning.pl
+          } > ../suite.log 2>&1 || true
+
+          started=$(grep -c 'START OF TESTCASE' ../suite.log || true)
+          failed=$(grep -E 'TESTCASE: .* (FAILED|ENDED)' ../suite.log || true)
+          errors=$(grep -E "Can't open perl script|Undefined subroutine|Can't call method|Can't locate |Compilation failed" ../suite.log || true)
+          echo "Testcases started: $started"
+          if [ -n "$failed$errors" ]; then
+            echo "$failed"
+            echo "$errors"
+            exit 1
+          fi
+
+      - name: Upload the suite log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db2-suite-log
+          path: suite.log
+
   windows:
-    # Native Windows builds of the managed driver are new and not yet verified.
+    # The IBM Windows headers need MSVC, so only the installer logic is tested here.
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: shogo82148/actions-setup-perl@v1
         with:
           perl-version: '5.38'
           distribution: strawberry
-      - run: cpanm --quiet --notest DBI
-      - name: Installer tests
-        run: prove -Iinc t/clidriver_config.t t/clidriver_archive.t t/clidriver_install.t
-      - name: Build with the downloaded CLI driver
-        run: |
-          perl Makefile.PL
-          gmake
-          gmake test
+      - run: prove -Iinc t/clidriver_config.t t/clidriver_archive.t t/clidriver_install.t
