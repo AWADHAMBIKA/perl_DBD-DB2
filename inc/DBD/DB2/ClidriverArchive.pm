@@ -189,6 +189,9 @@ sub _extract_zip {
         my $name = $zip->getHeaderInfo->{Name};
         my $path = _target($root, $name);
         if ($name =~ m{/\z}) {
+            my $n = $zip->read(my $data, 1);
+            die "Invalid zip directory entry for $name.\n"
+                unless defined $n && $n == 0;
             _directory($path);
         }
         else {

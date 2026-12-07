@@ -122,4 +122,12 @@ my $ziphome = extract_clidriver($zipfile, "$tmp/zip", 'MSWin32');
 ok(-f "$ziphome/include/sqlcli.h" && -f "$ziphome/lib/db2cli64.lib",
     'Windows zip extracts driver files');
 
+my $badzip = IO::Compress::Zip->new("$tmp/bad-directory.zip", Name => 'clidriver/bad/')
+    or die $!;
+$badzip->print('unexpected data') or die $!;
+$badzip->close or die $!;
+mkdir "$tmp/bad-directory" or die $!;
+eval { extract_clidriver("$tmp/bad-directory.zip", "$tmp/bad-directory", 'MSWin32') };
+like($@, qr/Invalid zip directory entry/, 'zip directory payload is rejected');
+
 done_testing();
