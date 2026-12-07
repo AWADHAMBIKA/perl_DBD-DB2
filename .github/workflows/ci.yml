@@ -139,10 +139,12 @@ jobs:
           } > ../suite.log 2>&1 || true
 
           started=$(grep -c 'START OF TESTCASE' ../suite.log || true)
-          failed=$(grep -E 'TESTCASE: .* (FAILED|ENDED)' ../suite.log || true)
+          succeeded=$(grep -c 'TESTCASE: .* SUCCEEDED' ../suite.log || true)
+          # perld000_createTables only reports ENDED; real failures say FAILED.
+          failed=$(grep -E 'TESTCASE: .* FAILED' ../suite.log || true)
           errors=$(grep -E "Can't open perl script|Undefined subroutine|Can't call method|Can't locate |Compilation failed" ../suite.log || true)
-          echo "Testcases started: $started"
-          if [ -n "$failed$errors" ]; then
+          echo "Testcases started: $started, succeeded: $succeeded"
+          if [ "$succeeded" -eq 0 ] || [ -n "$failed$errors" ]; then
             echo "$failed"
             echo "$errors"
             exit 1
