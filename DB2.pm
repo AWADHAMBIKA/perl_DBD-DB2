@@ -26,6 +26,18 @@
     $VERSION = '1.93';
     require_version DBI 1.41;
 
+    if ($^O eq 'MSWin32') {
+        require File::Spec;
+        for my $dir (@INC) {
+            next if ref $dir;
+            my $bin = File::Spec->catdir($dir, 'auto', 'DBD', 'DB2', 'clidriver', 'bin');
+            if (-d $bin) {
+                $ENV{PATH} = $bin . ';' . ($ENV{PATH} || '');
+                last;
+            }
+        }
+    }
+
     bootstrap DBD::DB2;
 
     use DBD::DB2::Constants;

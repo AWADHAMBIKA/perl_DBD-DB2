@@ -24,33 +24,66 @@ DBD::DB2 enables Perl applications to connect to, query, and interact with IBM D
 perl -v
 ```
 
-> **DBI Module** version 1.21 or later (Perl Database Interface)
+> **DBI Module** version 1.41 or later (Perl Database Interface)
 > Install with:
 ```
 cpanm install DBI
 ```
 
-> **IBM DB2 Application Development Client** version 7.2 or later
-> - Included with DB2 Personal Developer's Edition and DB2 Universal Developer's Edition
-> - Download from [IBM DB2 Support](http://www.ibm.com/software/data/db2/udb/support/)
+> A C compiler and make are required to build the Perl XS extension. Automatic
+> driver downloads also require `curl` with HTTPS support. CPAN installs the
+> declared Perl archive and checksum dependencies.
 
 ## Installation
 
-### CLI driver configuration (in progress)
+### CLI driver configuration
 
-The current configuration work accepts `--clidriver=v11.5.9` (or
-`IBM_DB_CLIDRIVER_VERSION`) and `--db-home=/path/to/clidriver` (or
-`IBM_DB_HOME`). CLI options override environment variables. An explicitly
-selected CLI source overrides environment sources; `IBM_DB_HOME` takes
-precedence over `IBM_DB_INSTALLER_URL` when both environment variables are set.
-The default version is `v12.1.4`, matching the Go driver's default.
+On Linux x64 and Windows x64, if no existing client is found, `make` downloads
+the IBM CLI driver, verifies its SHA-256, and installs it under the module's
+`auto/DBD/DB2/clidriver` directory. No download happens during configuration.
+The default is `v12.1.4`; `v11.5.9` and `v12.1.2` are also pinned:
 
-`--no-download` or `IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` requires an explicit
-`--db-home`, `IBM_DB_HOME`, `--installer-url`, or `IBM_DB_INSTALLER_URL`.
-The installer URL options are reserved for a local `.tar.gz` path, but tarball
-extraction and automatic downloading are not implemented yet. Until then,
-extract the driver separately and use `--db-home` or `IBM_DB_HOME`. Version
-selection currently records the requested version; it does not install it.
+```bash
+perl Makefile.PL --clidriver=v11.5.9
+make
+make test
+make install
+```
+
+`IBM_DB_CLIDRIVER_VERSION` is the environment equivalent. An explicit version
+uses the managed driver instead of a legacy client found via `DB2_HOME`,
+`DB2PATH`, or `PATH`. Other versions require a trusted checksum supplied in
+`IBM_DB_DOWNLOAD_SHA256`. Default-version checksums match the Go driver; the
+example-version checksums were calculated from IBM's HTTPS archives and are not
+independently published checksum files.
+Managed builds currently require a build directory without whitespace or shell
+metacharacters. After changing the managed source or version, run `make clean`
+and configure again.
+
+For offline installation, supply a **local archive path**, not a URL:
+
+```bash
+export IBM_DB_INSTALLER_URL=/path/to/clidriver.tar.gz
+perl Makefile.PL --no-download
+make
+```
+
+`--installer-url=/path/to/clidriver.tar.gz` is the command-line equivalent.
+Local `.zip` archives are also accepted, including IBM's Windows packages.
+Optionally set `IBM_DB_DOWNLOAD_SHA256` to verify a local archive. Its metadata
+records the requested version; it does not prove the archive's version.
+
+To use an already extracted clidriver or dsdriver, set `IBM_DB_HOME` to its
+directory (containing `include` and `lib`/`lib64`), or pass
+`--db-home=/path/to/clidriver`. This skips downloading and links against that
+directory. A configured but invalid home fails rather than falling back.
+
+CLI values override environment values; explicit CLI sources override
+environment sources. Conflicting CLI sources are rejected. When both
+environment sources are set, `IBM_DB_HOME` wins. `--no-download` or
+`IBM_DB_SKIP_CLIDRIVER_DOWNLOAD=1` requires one of those explicit offline sources.
+On other platforms, provide an existing driver via `IBM_DB_HOME` or the legacy
+`DB2_HOME`/`DB2PATH` settings.
 
 ### Windows - Using Pre-Compiled Binaries (Recommended for Beginners)
 
@@ -98,19 +131,12 @@ selection currently records the requested version; it does not install it.
 
 ### Linux/Unix
 
-1. **Set environment variables:**
-   ```bash
-   export DB2_HOME=<path-to-DB2-CLI-driver>/clidriver
-   export PERL5LIB=~/lib/perl5:$DB2_HOME/perl:$HOME/DBD-DB2-<version>/tests:$HOME/DBD-DB2-<version>/Constants
-   ```
-
-2. **Build and install:**
-   ```bash
-   perl Makefile.PL
-   make
-   make test
-   make install
-   ```
+```bash
+perl Makefile.PL
+make
+make test
+make install
+```
 
 #### For Non-Root Installation (Recommended):
 
@@ -156,6 +182,8 @@ make install
 ## Testing Your Installation
 
 > Set `DB2_USER` and `DB2_PASSWD` as environment variables. Configuration can also be provided in `tests/connection.pl`.
+> The integration suite drops and recreates tables and may stop a local DB2
+> instance. Run it only against an isolated test instance.
 
 ### With Connection Configuration:
 

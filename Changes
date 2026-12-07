@@ -3,6 +3,11 @@
 DBD::DB2::Changes - List of changes
 
 =cut
+=head2 Unreleased
+
+  Add managed CLI driver installation with pinned downloads and offline sources.
+  Support explicit driver homes and version selection during configuration.
+
 =head2 Changes in DBD::DB2 1.93, Oct 5, 2026
 
   Change the DBD::DB2 project license to Apache-2.0.

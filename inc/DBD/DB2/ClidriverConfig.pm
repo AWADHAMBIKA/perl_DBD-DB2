@@ -92,6 +92,7 @@ sub resolve_clidriver_config {
 
     return {
         version     => $version,
+        version_explicit => exists $cli{clidriver} || exists $env->{IBM_DB_CLIDRIVER_VERSION} ? 1 : 0,
         source      => $source,
         path        => $path,
         no_download => $no_download ? 1 : 0,

@@ -5,7 +5,18 @@ version:      1.93
 version_from: DB2.pm
 license:      apache_2_0
 installdirs:  site
+configure_requires:
+  ExtUtils::MakeMaker: 6.63
+  DBI: 1.41
+  Archive::Tar: 0
+  Digest::SHA: 0
+  IO::Uncompress::Gunzip: 0
+  IO::Uncompress::Unzip: 0
+build_requires:
+  Test::More: 0
+  IO::Compress::Zip: 0
 requires:
+  DBI: 1.41
 
 distribution_type: module
 generated_by: ExtUtils::MakeMaker version 6.30

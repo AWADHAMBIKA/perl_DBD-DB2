@@ -1,0 +1,161 @@
+use strict;
+use warnings;
+use Test::More;
+use Archive::Tar;
+use File::Spec;
+use File::Temp qw(tempdir);
+use File::Path qw(mkpath);
+use File::Copy qw(copy);
+use Digest::SHA;
+use Cwd qw(getcwd);
+use Config;
+use FindBin;
+use lib "$FindBin::Bin/../inc";
+use DBD::DB2::ClidriverInstall qw(write_config install_clidriver);
+
+my $tmp = tempdir(CLEANUP => 1);
+my $tar = Archive::Tar->new;
+$tar->add_data('clidriver/include/sqlcli.h', 'header');
+$tar->add_data('clidriver/lib/libdb2.so', 'library');
+$tar->add_data('clidriver/lib/db2cli64.lib', 'cli');
+$tar->add_data('clidriver/lib/db2app64.lib', 'app');
+$tar->add_data('clidriver/bin/db2cli64.dll', 'dll');
+my $archive = "$tmp/driver.tar.gz";
+$tar->write($archive, 1) or die Archive::Tar->error;
+my $config = "$tmp/config";
+my $dest = "$tmp/clidriver";
+write_config($config, { source => 'installer-url', version => 'v11.5.9', path => $archive });
+{
+    local $ENV{PATH} = '';
+    install_clidriver($config, $dest, $^O);
+}
+ok(-f "$dest/include/sqlcli.h" && -f "$dest/lib/libdb2.so",
+    'local archive installs without network tools');
+open my $metadata, '<', "$dest/.dbd-db2-clidriver" or die $!;
+my $contents = do { local $/; <$metadata> };
+close $metadata;
+like($contents, qr/^version=v11\.5\.9$/m, 'metadata contains the requested version');
+like($contents, qr/^source=installer-url$/m, 'metadata contains the source');
+ok(eval { install_clidriver($config, $dest, $^O); 1 }, 'repeat install reuses matching driver');
+
+write_config($config, { source => 'installer-url', version => 'v12.1.2', path => $archive });
+eval { install_clidriver($config, $dest, $^O) };
+like($@, qr/configuration changed/, 'changed configuration refuses to replace installed driver');
+ok(-f "$dest/include/sqlcli.h", 'existing driver remains intact after refusal');
+
+my $unknown = "$tmp/unmanaged";
+mkdir $unknown or die $!;
+open my $existing, '>', "$unknown/keep" or die $!;
+print {$existing} 'keep';
+close $existing;
+eval { install_clidriver($config, $unknown, $^O) };
+like($@, qr/Refusing to replace nonempty driver directory/, 'unmanaged files are not replaced');
+ok(-f "$unknown/keep", 'unmanaged file remains intact');
+
+write_config($config, {
+    source => 'installer-url', version => 'v12.1.2', path => $archive, sha256 => '0' x 64,
+});
+eval { install_clidriver($config, "$tmp/mismatch", $^O) };
+like($@, qr/SHA-256 mismatch/, 'local checksum mismatch fails');
+ok(!-e "$tmp/mismatch", 'checksum mismatch leaves no installed driver');
+
+SKIP: {
+    skip 'fixture uses a Unix executable', 3 if $^O ne 'linux';
+    my $bin = "$tmp/bin";
+    mkdir $bin or die $!;
+    open my $curl, '>', "$bin/curl" or die $!;
+    print {$curl} "#!$^X\n", <<'FAKE_CURL';
+use File::Copy qw(copy);
+for (my $i = 0; $i < @ARGV; $i++) {
+    if ($ARGV[$i] eq '--output') {
+        copy($ENV{CLIDRIVER_TEST_ARCHIVE}, $ARGV[$i + 1]) or die $!;
+        exit 0;
+    }
+}
+die "missing output";
+FAKE_CURL
+    close $curl or die $!;
+    local @DBD::DB2::ClidriverInstall::curl_command = ($^X, "$bin/curl");
+    local $ENV{PATH} = $bin;
+    local $ENV{CLIDRIVER_TEST_ARCHIVE} = $archive;
+    my %download = (
+        source => 'download', version => 'v11.5.9', archive => 'driver.tar.gz',
+        url1 => 'https://example.invalid/driver.tar.gz', sha256 => '0' x 64,
+    );
+    write_config($config, \%download);
+    eval { install_clidriver($config, "$tmp/bad-download", $^O) };
+    like($@, qr/SHA-256 mismatch/, 'download checksum mismatch fails');
+    ok(!-e "$tmp/bad-download", 'mismatch is not extracted into destination');
+    open my $fh, '<', $archive or die $!;
+    binmode $fh;
+    my $sha = Digest::SHA->new(256);
+    $sha->addfile($fh);
+    close $fh;
+    $download{sha256} = $sha->hexdigest;
+    write_config($config, \%download);
+    install_clidriver($config, "$tmp/good-download", $^O);
+    ok(-f "$tmp/good-download/include/sqlcli.h", 'verified download is installed');
+}
+
+SKIP: {
+    skip 'fixture uses Unix make', 9 if $^O ne 'linux';
+    my $build = "$tmp/build";
+    mkpath(["$build/inc/DBD/DB2", "$build/Constants"]);
+    for my $file (qw(Makefile.PL DB2.pm)) {
+        copy("$FindBin::Bin/../$file", "$build/$file") or die $!;
+    }
+    for my $file (qw(ClidriverConfig.pm ClidriverArchive.pm ClidriverInstall.pm)) {
+        copy("$FindBin::Bin/../inc/DBD/DB2/$file", "$build/inc/DBD/DB2/$file") or die $!;
+    }
+    copy("$FindBin::Bin/../inc/clidriver-install.pl", "$build/inc/clidriver-install.pl") or die $!;
+    for my $file (qw(Makefile.PL Constants.pm Constants.xs)) {
+        copy("$FindBin::Bin/../Constants/$file", "$build/Constants/$file") or die $!;
+    }
+    my $cwd = getcwd();
+    chdir $build or die $!;
+    local %ENV = %ENV;
+    delete @ENV{qw(IBM_DB_HOME IBM_DB_INSTALLER_URL IBM_DB_CLIDRIVER_VERSION
+                   IBM_DB_SKIP_CLIDRIVER_DOWNLOAD IBM_DB_DOWNLOAD_SHA256 DB2PATH)};
+    $ENV{DB2_HOME} = $dest;
+    open my $configure, '-|', $^X, 'Makefile.PL', "--installer-url=$archive", '--no-download'
+        or die "Cannot run Makefile.PL: $!";
+    my $log = do { local $/; <$configure> };
+    close $configure;
+    is($?, 0, 'local archive configures even when legacy DB2_HOME is set');
+    like($log, qr/Clidriver install directory:/, 'explicit archive selects managed installation');
+    open my $makefile, '<', 'Makefile' or die $!;
+    my $make = do { local $/; <$makefile> };
+    close $makefile;
+    like($make, qr/^subdirs :: \$\(CLIDRIVER_STAMP\)$/m,
+        'nested build waits for the installation stamp');
+    open my $runner, '-|', $Config{make}, '-j2', 'clidriver_install'
+        or die "Cannot run make: $!";
+    my $install_log = do { local $/; <$runner> };
+    close $runner;
+    is($?, 0, 'make installs the local archive');
+    unlike($install_log, qr/Downloading clidriver/, 'offline make does not download');
+    open my $changed, '-|', $^X, 'Makefile.PL', '--clidriver=v11.5.9'
+        or die "Cannot run Makefile.PL: $!";
+    my $changed_log = do { local $/; <$changed> };
+    close $changed;
+    isnt($?, 0, 'changed managed source fails during configuration');
+    open my $strict, '-|', $^X, 'Makefile.PL', '--no-download'
+        or die "Cannot run Makefile.PL: $!";
+    my $strict_log = do { local $/; <$strict> };
+    close $strict;
+    isnt($?, 0, 'offline mode does not silently use legacy DB2_HOME');
+    local $ENV{IBM_DB_HOME} = "$tmp/does-not-exist";
+    open my $invalid, '-|', $^X, 'Makefile.PL' or die "Cannot run Makefile.PL: $!";
+    my $invalid_log = do { local $/; <$invalid> };
+    close $invalid;
+    isnt($?, 0, 'invalid explicit home does not fall back to a legacy driver');
+    delete $ENV{IBM_DB_HOME};
+    open my $missing, '-|', $^X, 'Makefile.PL', "--installer-url=$tmp/missing.tar.gz"
+        or die "Cannot run Makefile.PL: $!";
+    my $missing_log = do { local $/; <$missing> };
+    close $missing;
+    isnt($?, 0, 'missing local archive fails during configuration');
+    chdir $cwd or die $!;
+}
+
+done_testing();

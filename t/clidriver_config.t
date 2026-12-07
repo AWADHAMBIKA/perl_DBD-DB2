@@ -88,8 +88,7 @@ for my $case (
 }
 
 SKIP: {
-    skip 'MakeMaker integration fixture requires a Unix-style library', 7
-        if $^O eq 'MSWin32' || $^O eq 'MSWin64' || $^O eq 'os2';
+    skip 'MakeMaker integration fixture requires Linux', 10 if $^O ne 'linux';
     my $tmp = tempdir(CLEANUP => 1);
     my $home = "$tmp/driver";
     mkpath(["$home/include", "$home/lib", "$tmp/inc/DBD/DB2", "$tmp/Constants"]);
@@ -135,6 +134,27 @@ SKIP: {
     close $constants_makefile;
     like($constants_contents, qr/^INC\s*=.*\Q$home\/include\E/m,
         'nested Constants build uses the same selected headers');
+    open my $relative, '-|', $^X, 'Makefile.PL', '--db-home=driver'
+        or die "Cannot run Makefile.PL: $!";
+    my $relative_log = do { local $/; <$relative> };
+    close $relative;
+    like($relative_log, qr/\Q$home\E/, 'relative home resolves to an absolute path');
+    my $spaced = "$tmp/driver space";
+    mkpath(["$spaced/include", "$spaced/lib"]);
+    for my $path ("$spaced/include/sqlcli.h", "$spaced/lib/libdb2.so") {
+        open my $file, '>', $path or die $!;
+        close $file or die $!;
+    }
+    open my $space_run, '-|', $^X, 'Makefile.PL', '--db-home=driver space'
+        or die "Cannot run Makefile.PL: $!";
+    my $space_log = do { local $/; <$space_run> };
+    close $space_run;
+    is($?, 0, 'home path containing spaces configures');
+    open my $space_makefile, '<', 'Makefile' or die $!;
+    my $space_contents = do { local $/; <$space_makefile> };
+    close $space_makefile;
+    like($space_contents, qr/^OTHERLDFLAGS\s*=.*\Q$spaced\/lib\E.*-ldb2/m,
+        'home path containing spaces is quoted in linker flags');
     chdir $cwd or die "Cannot return to $cwd: $!";
 }
 
